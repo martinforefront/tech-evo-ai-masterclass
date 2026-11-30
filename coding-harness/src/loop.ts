@@ -1,6 +1,7 @@
 import { exec } from "node:child_process";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { exec, execSync } from "node:child_process";
 
 interface Message {
   role: "system" | "user" | "assistant";
@@ -83,6 +84,20 @@ function extractToolCall(text: string): (() => Promise<string>) | null {
   return null;
 }
 
+const currentDate = new Date().toLocaleDateString("sv-SE");
+const operatingSystem = process.platform;
+
+let isGitRepository = false;
+
+try {
+  isGitRepository =
+    execSync("git rev-parse --is-inside-work-tree", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim() === "true";
+} catch {
+}
+
 const systemPrompt = `You are a coding assistant operating inside a coding agent harness. Help users inspect files, run commands, and modify code.
 <tools>
 - read: Read a file's contents. Arguments: { "path": string }.
@@ -94,6 +109,12 @@ When you want to use a tool, reply with exactly one line in the format:
 tool: NAME({"arg": "value"})
 Use compact single-line JSON with double quotes. After you receive a tool_result(...) message, continue the task. If no tool is needed, just respond normally with your answer.
 </tools>
+
+<environment>
+Current date: ${currentDate}
+Operating system: ${operatingSystem}
+Working directory is inside a Git repository: ${isGitRepository}
+</environment>
 
 <cwd>
 ${process.cwd().replace(/\\/g, "/")}
