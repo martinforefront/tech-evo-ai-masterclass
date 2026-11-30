@@ -83,17 +83,17 @@ await recordMessage({ role: "system", content: systemPrompt });
 console.log(`Session log: ${sessionLog}`);
 
 async function runLoop(prompt: string): Promise<void> {
-  conversation.push({ role: "user", content: prompt });
+  await recordMessage({ role: "user", content: prompt });
   while (true) {
     const reply = await sendMessages(conversation);
-    conversation.push({ role: "assistant", content: reply });
+    await recordMessage({ role: "assistant", content: reply });
     console.log(reply)
 
     const toolCall = extractToolCall(reply);
     if (toolCall === null) break;
 
     const output = await toolCall();
-    conversation.push({ role: "user", content: output });
+    await recordMessage({ role: "user", content: output });
   }
 }
 
