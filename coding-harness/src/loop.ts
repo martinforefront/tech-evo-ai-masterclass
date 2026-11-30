@@ -97,6 +97,16 @@ try {
 } catch {
 }
 
+let projectInstructions = "";
+
+try {
+  projectInstructions = await readFile("AGENTS.md", "utf8");
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+    throw error;
+  }
+}
+
 const systemPrompt = `You are a coding assistant operating inside a coding agent harness. Help users inspect files, run commands, and modify code.
 <tools>
 - read: Read a file's contents. Arguments: { "path": string }.
@@ -108,6 +118,10 @@ When you want to use a tool, reply with exactly one line in the format:
 tool: NAME({"arg": "value"})
 Use compact single-line JSON with double quotes. After you receive a tool_result(...) message, continue the task. If no tool is needed, just respond normally with your answer.
 </tools>
+
+<project_instructions>
+${projectInstructions}
+</project_instructions>
 
 <environment>
 Current date: ${currentDate}
