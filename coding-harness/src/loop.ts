@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { exec, execSync } from "node:child_process";
 
@@ -135,7 +135,8 @@ ${process.cwd().replace(/\\/g, "/")}
 `;
 
 const conversation: Message[] = [];
-const sessionLog = `session-${Date.now()}.jsonl`;
+let sessionLog = `session-${crypto.randomUUID()}.jsonl`;
+let sessionNamed = false;
 
 async function recordMessage(message: Message): Promise<void> {
   await appendFile(sessionLog, JSON.stringify(message) + "\n", "utf8");
@@ -145,23 +146,62 @@ async function recordMessage(message: Message): Promise<void> {
 await recordMessage({ role: "system", content: systemPrompt });
 console.log(`Session log: ${sessionLog}`);
 
+async function nameSession(prompt: string): Promise<void> {
+  const baseName = prompt
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 70)
+    .replace(/-+$/g, "") || "session";
+
+  let suffix = 1;
+
+  while (true) {
+    const candidate =
+      `${baseName}${suffix === 1 ? "" : `-${suffix}`}.jsonl`;
+
+    try {
+      await writeFile(candidate, "", { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        suffix++;
+        continue;
+      }
+      throw error;
+    }
+
+    await rename(sessionLog, candidate);
+    sessionLog = candidate;
+    sessionNamed = true;
+    console.log(`Session log: ${sessionLog}`);
+    return;
+  }
+}
+
 async function runLoop(prompt: string): Promise<void> {
+  if (!sessionNamed) {
+    await nameSession(prompt);
+  }
+
   await recordMessage({ role: "user", content: prompt });
+
   while (true) {
     const reply = await sendMessages(conversation);
     await recordMessage({ role: "assistant", content: reply });
-    console.log(reply)
+    console.log(reply);
 
     const toolCall = extractToolCall(reply);
     if (toolCall === null) break;
 
     const output = await toolCall();
     await recordMessage({ role: "user", content: output });
+
     console.log(
-    output.length > 1000
-    ? output.slice(0, 1000) + "\n... [kortat; hela resultatet finns i loggen]"
-    : output
-);
+      output.length > 1000
+        ? output.slice(0, 1000) +
+          "\n... [kortat; hela resultatet finns i loggen]"
+        : output
+    );
   }
 }
 
