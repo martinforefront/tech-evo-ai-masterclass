@@ -219,7 +219,7 @@ process.stdout.write("> ");
 for await (const chunk of process.stdin as AsyncIterable<string>) {
   const prompt = chunk.trim();
 
-  if (/^(muu)[!.?]*$/i.test(prompt)) {
+  if (/^(muu|what does the cow say)[!.?]*$/i.test(prompt)) {
     console.log(String.raw`
        ^__^
        (oo)
