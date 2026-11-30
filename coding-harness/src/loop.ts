@@ -1,5 +1,5 @@
 import { appendFile, mkdir, readFile, writeFile, rename } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { exec, execSync } from "node:child_process";
 
 interface Message {
@@ -135,7 +135,13 @@ ${process.cwd().replace(/\\/g, "/")}
 `;
 
 const conversation: Message[] = [];
-let sessionLog = `session-${crypto.randomUUID()}.jsonl`;
+const sessionsDirectory = "sessions";
+await mkdir(sessionsDirectory, { recursive: true });
+
+let sessionLog = join(
+  sessionsDirectory,
+  `session-${crypto.randomUUID()}.jsonl`
+);
 let sessionNamed = false;
 
 async function recordMessage(message: Message): Promise<void> {
@@ -157,8 +163,10 @@ async function nameSession(prompt: string): Promise<void> {
   let suffix = 1;
 
   while (true) {
-    const candidate =
-      `${baseName}${suffix === 1 ? "" : `-${suffix}`}.jsonl`;
+    const candidate = join(
+      sessionsDirectory,
+      `${baseName}${suffix === 1 ? "" : `-${suffix}`}.jsonl`
+    );
 
     try {
       await writeFile(candidate, "", { flag: "wx" });
