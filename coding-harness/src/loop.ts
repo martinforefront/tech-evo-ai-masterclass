@@ -20,8 +20,15 @@ async function sendMessages(conversation: Message[]) {
       messages: conversation,
     }),
   });
-  const data = await response.json()
-  return data.choices[0].message.content;
+  const data = await response.json();
+
+  if (!response.ok || !data.choices?.[0]?.message) {
+    throw new Error(
+      `OpenRouter HTTP ${response.status}: ${JSON.stringify(data)}`
+    );
+}
+
+return data.choices[0].message.content;
 }
 
 const tools: Record<string, (input: any) => Promise<string>> = {
