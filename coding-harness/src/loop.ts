@@ -215,9 +215,24 @@ async function runLoop(prompt: string): Promise<void> {
 
 process.stdin.setEncoding("utf8");
 process.stdout.write("> ");
+
 for await (const chunk of process.stdin as AsyncIterable<string>) {
   const prompt = chunk.trim();
-  if (prompt) await runLoop(prompt);
+
+  if (/^(muu)[!.?]*$/i.test(prompt)) {
+    console.log(String.raw`
+       ^__^
+       (oo)
+       (__)___
+        |    |~
+        ||--||
+
+        MUU!
+`);
+  } else if (prompt) {
+    await runLoop(prompt);
+  }
+
   process.stdout.write("> ");
 }
 console.error(JSON.stringify(conversation));
