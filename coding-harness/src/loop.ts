@@ -186,6 +186,63 @@ async function nameSession(prompt: string): Promise<void> {
   }
 }
 
+function startThinkingCow(): () => void {
+  if (!process.stdout.isTTY) {
+    return () => {};
+  }
+
+  const frames = [
+    [" ^__^", " (oo)", " (__)___", "  |    |~", "  ||--||"],
+    [" ^__^", " (oo)", " (o_)___", "  |    |⌁", "  ||--||"],
+    [" ^__^", " (--)", " (__)___", "  |    |~", "  ||--||"],
+    [" ^__^", " (oo)", " (_o)___", "  |    |⌁", "  ||--||"],
+  ];
+
+  let frame = 0;
+  let stopped = false;
+
+  function draw(): void {
+    const cow = frames[frame % frames.length]!;
+
+    process.stdout.write(
+      "\x1b[H\x1b[2J" +
+      [
+        "Cowding Agent",
+        "",
+        ...cow,
+        "",
+        "Muu! Jag funderar…",
+      ].join("\n")
+    );
+
+    frame++;
+  }
+  process.stdout.write("\x1b[?1049h\x1b[?25l");
+
+  draw();
+  const timer = setInterval(draw, 300);
+
+  function stop(): void {
+    if (stopped) return;
+    stopped = true;
+
+    clearInterval(timer);
+    process.stdout.write("\x1b[?25h\x1b[?1049l");
+    process.off("SIGINT", onInterrupt);
+    process.off("exit", stop);
+  }
+
+  function onInterrupt(): void {
+    stop();
+    process.exit(130);
+  }
+
+  process.once("SIGINT", onInterrupt);
+  process.once("exit", stop);
+
+  return stop;
+}
+
 async function runLoop(prompt: string): Promise<void> {
   if (!sessionNamed) {
     await nameSession(prompt);
@@ -193,10 +250,19 @@ async function runLoop(prompt: string): Promise<void> {
 
   await recordMessage({ role: "user", content: prompt });
 
-  while (true) {
-    const reply = await sendMessages(conversation);
-    await recordMessage({ role: "assistant", content: reply });
-    console.log(reply);
+ while (true) {
+  const stopCow = startThinkingCow();
+  let reply: string;
+
+  try {
+    reply = await sendMessages(conversation);
+  } finally {
+    stopCow();
+  }
+
+  await recordMessage({ role: "assistant", content: reply });
+  console.log(reply);
+
 
     const toolCall = extractToolCall(reply);
     if (toolCall === null) break;
@@ -219,17 +285,7 @@ process.stdout.write("> ");
 for await (const chunk of process.stdin as AsyncIterable<string>) {
   const prompt = chunk.trim();
 
-  if (/^(muu|what does the cow say)[!.?]*$/i.test(prompt)) {
-    console.log(String.raw`
-       ^__^
-       (oo)
-       (__)___
-        |    |~
-        ||--||
-
-        MUU!
-`);
-  } else if (prompt) {
+  if (prompt) {
     await runLoop(prompt);
   }
 
