@@ -101,6 +101,11 @@ async function runLoop(prompt: string): Promise<void> {
 
     const output = await toolCall();
     await recordMessage({ role: "user", content: output });
+    console.log(
+    output.length > 1000
+    ? output.slice(0, 1000) + "\n... [kortat; hela resultatet finns i loggen]"
+    : output
+);
   }
 }
 
