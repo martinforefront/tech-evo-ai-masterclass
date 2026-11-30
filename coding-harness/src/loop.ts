@@ -52,12 +52,34 @@ const tools: Record<string, (input: any) => Promise<string>> = {
 
 function extractToolCall(text: string): (() => Promise<string>) | null {
   for (const line of text.split("\n")) {
-    const match = line.trim().match(/^tool:\s*(\w+)\((.*)\)$/);
-    if (!match) continue;
-    const tool = tools[match[1]!]!;
-    const input = JSON.parse(match[2]!);
-    return async () => `tool_result(${JSON.stringify(await tool(input))})`;
+    if (!line.trim().startsWith("tool:")) continue;
+
+    return async () => {
+      try {
+        const match = line.trim().match(/^tool:\s*(\w+)\((.*)\)$/);
+
+        if (!match) {
+          throw new Error("Invalid tool call format");
+        }
+
+        const name = match[1]!;
+        if (!Object.hasOwn(tools, name)) {
+          throw new Error(`Unknown tool: ${name}`);
+        }
+
+        const input = JSON.parse(match[2]!);
+        const result = await tools[name]!(input);
+
+        return `tool_result(${JSON.stringify(result)})`;
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+
+        return `tool_result(${JSON.stringify(`Error: ${message}`)})`;
+      }
+    };
   }
+
   return null;
 }
 
