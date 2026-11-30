@@ -71,7 +71,16 @@ ${process.cwd().replace(/\\/g, "/")}
 </cwd>
 `;
 
-const conversation: Message[] = [{ role: "system", content: systemPrompt }];
+const conversation: Message[] = [];
+const sessionLog = `session-${Date.now()}.jsonl`;
+
+async function recordMessage(message: Message): Promise<void> {
+  await appendFile(sessionLog, JSON.stringify(message) + "\n", "utf8");
+  conversation.push(message);
+}
+
+await recordMessage({ role: "system", content: systemPrompt });
+console.log(`Session log: ${sessionLog}`);
 
 async function runLoop(prompt: string): Promise<void> {
   conversation.push({ role: "user", content: prompt });
