@@ -10,6 +10,7 @@
     "typescript": "5.9"
   },
   "dependencies": {
+    "cheerio": "^1.2.0",
     "openai": "^7.66.0"
   }
 }
