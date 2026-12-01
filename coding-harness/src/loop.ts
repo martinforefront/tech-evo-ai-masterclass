@@ -29,15 +29,6 @@ async function sendMessages(
   return message;
 }
 
-  const content = response.choices[0]?.message.content;
-
-  if (content == null) {
-    throw new Error("OpenRouter returnerade inget textsvar.");
-  }
-
-  return content;
-}
-
 const tools: Record<string, (input: any) => Promise<string>> = {
   read: ({ path }) => readFile(path, "utf8"),
   write: async ({ path, content }) => {
@@ -281,35 +272,64 @@ async function runLoop(prompt: string): Promise<void> {
 
   await recordMessage({ role: "user", content: prompt });
 
- while (true) {
-  const stopCow = startThinkingCow();
-  let reply: string;
+  while (true) {
+    const stopCow = startThinkingCow();
+    let reply: OpenAI.Chat.Completions.ChatCompletionMessage;
 
-  try {
-    reply = await sendMessages(conversation);
-  } finally {
-    stopCow();
-  }
+    try {
+      reply = await sendMessages(conversation);
+    } finally {
+      stopCow();
+    }
 
-  await recordMessage({ role: "assistant", content: reply });
-  console.log(reply);
+    await recordMessage(reply);
 
+    if (reply.content) {
+      console.log(reply.content);
+    }
 
-    const toolCall = extractToolCall(reply);
-    if (toolCall === null) break;
+    const calls = reply.tool_calls ?? [];
+    if (calls.length === 0) break;
 
-    const output = await toolCall();
-    await recordMessage({ role: "user", content: output });
+    for (const call of calls) {
+      let output: string;
 
-    console.log(
-      output.length > 1000
-        ? output.slice(0, 1000) +
-          "\n... [kortat; hela resultatet finns i loggen]"
-        : output
-    );
+      console.log(`tool_call: ${JSON.stringify(call)}`);
+
+      try {
+        if (call.type !== "function") {
+          throw new Error(`Unsupported tool type: ${call.type}`);
+        }
+
+        const { name, arguments: args } = call.function;
+
+        if (!Object.hasOwn(tools, name)) {
+          throw new Error(`Unknown tool: ${name}`);
+        }
+
+        const input = JSON.parse(args);
+        output = await tools[name]!(input);
+      } catch (error) {
+        output = `Error: ${
+          error instanceof Error ? error.message : String(error)
+        }`;
+      }
+
+      await recordMessage({
+        role: "tool",
+        tool_call_id: call.id,
+        content: output,
+      });
+
+      console.log(
+        output.length > 1000
+          ? output.slice(0, 1000) +
+              "\n... [kortat; hela resultatet finns i loggen]"
+          : output
+      );
+    }
   }
 }
-
 process.stdin.setEncoding("utf8");
 process.stdout.write("> ");
 
