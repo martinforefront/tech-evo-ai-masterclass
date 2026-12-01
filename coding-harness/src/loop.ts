@@ -3,22 +3,31 @@ import { dirname, join } from "node:path";
 import { exec, execSync } from "node:child_process";
 import OpenAI from "openai";
 
-interface Message {
-  role: "system" | "user" | "assistant";
-  content: string;
-}
+type Message = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 
 const client = new OpenAI({
   baseURL: "https://openrouter.ai/api/v1",
   apiKey: process.env["OPENROUTER_API_KEY"],
 });
 
-async function sendMessages(conversation: Message[]): Promise<string> {
+async function sendMessages(
+  conversation: Message[]
+): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
   const response = await client.chat.completions.create({
     model: "deepseek/deepseek-v4-flash",
     max_tokens: 4000,
     messages: conversation,
+    tools: toolDefinitions,
   });
+
+  const message = response.choices[0]?.message;
+
+  if (!message) {
+    throw new Error("OpenRouter returnerade inget meddelande.");
+  }
+
+  return message;
+}
 
   const content = response.choices[0]?.message.content;
 
@@ -48,38 +57,72 @@ const tools: Record<string, (input: any) => Promise<string>> = {
   }),
 };
 
-function extractToolCall(text: string): (() => Promise<string>) | null {
-  for (const line of text.split("\n")) {
-    if (!line.trim().startsWith("tool:")) continue;
+const toolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "read",
+      description: "Read a file's contents.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "write",
+      description: "Create or overwrite a file.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          content: { type: "string" },
+        },
+        required: ["path", "content"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "edit",
+      description: "Replace exact text in a file. oldText must appear exactly once.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          oldText: { type: "string" },
+          newText: { type: "string" },
+        },
+        required: ["path", "oldText", "newText"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "bash",
+      description: "Run a shell command.",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string" },
+        },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
 
-    return async () => {
-      try {
-        const match = line.trim().match(/^tool:\s*(\w+)\((.*)\)$/);
-
-        if (!match) {
-          throw new Error("Invalid tool call format");
-        }
-
-        const name = match[1]!;
-        if (!Object.hasOwn(tools, name)) {
-          throw new Error(`Unknown tool: ${name}`);
-        }
-
-        const input = JSON.parse(match[2]!);
-        const result = await tools[name]!(input);
-
-        return `tool_result(${JSON.stringify(result)})`;
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : String(error);
-
-        return `tool_result(${JSON.stringify(`Error: ${message}`)})`;
-      }
-    };
-  }
-
-  return null;
-}
 
 const currentDate = new Date().toLocaleDateString("sv-SE");
 const operatingSystem = process.platform;
@@ -106,16 +149,6 @@ try {
 }
 
 const systemPrompt = `You are a coding assistant operating inside a coding agent harness. Help users inspect files, run commands, and modify code.
-<tools>
-- read: Read a file's contents. Arguments: { "path": string }.
-- write: Create or overwrite a file. Arguments: { "path": string, "content": string }.
-- edit: Replace exact text in a file. oldText must appear exactly once. Arguments: { "path": string, "oldText": string, "newText": string }.
-- bash: Run a shell command. Arguments: { "command": string, "timeout"?: number (ms) }.
-
-When you want to use a tool, reply with exactly one line in the format:
-tool: NAME({"arg": "value"})
-Use compact single-line JSON with double quotes. After you receive a tool_result(...) message, continue the task. If no tool is needed, just respond normally with your answer.
-</tools>
 
 <project_instructions>
 ${projectInstructions}
