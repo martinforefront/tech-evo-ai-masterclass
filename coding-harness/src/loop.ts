@@ -1,34 +1,32 @@
 import { appendFile, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { exec, execSync } from "node:child_process";
+import OpenAI from "openai";
 
 interface Message {
   role: "system" | "user" | "assistant";
   content: string;
 }
 
-async function sendMessages(conversation: Message[]) {
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${process.env["OPENROUTER_API_KEY"]!}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "deepseek/deepseek-v4-flash",
-      max_tokens: 4000,
-      messages: conversation,
-    }),
+const client = new OpenAI({
+  baseURL: "https://openrouter.ai/api/v1",
+  apiKey: process.env["OPENROUTER_API_KEY"],
+});
+
+async function sendMessages(conversation: Message[]): Promise<string> {
+  const response = await client.chat.completions.create({
+    model: "deepseek/deepseek-v4-flash",
+    max_tokens: 4000,
+    messages: conversation,
   });
-  const data = await response.json();
 
-  if (!response.ok || !data.choices?.[0]?.message) {
-    throw new Error(
-      `OpenRouter HTTP ${response.status}: ${JSON.stringify(data)}`
-    );
-}
+  const content = response.choices[0]?.message.content;
 
-return data.choices[0].message.content;
+  if (content == null) {
+    throw new Error("OpenRouter returnerade inget textsvar.");
+  }
+
+  return content;
 }
 
 const tools: Record<string, (input: any) => Promise<string>> = {
