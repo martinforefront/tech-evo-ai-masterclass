@@ -239,22 +239,119 @@ ${process.cwd().replace(/\\/g, "/")}
 </cwd>
 `;
 
+const args = process.argv.slice(2);
+
+if (
+  args.length > 0 &&
+  (args.length !== 2 || args[0] !== "--resume" || !args[1])
+) {
+  throw new Error(
+    "Usage: node coding-harness/src/loop.ts [--resume <session.jsonl>]"
+  );
+}
+
+const resumePath = args[1];
 const conversation: Message[] = [];
 const sessionsDirectory = "sessions";
+
 await mkdir(sessionsDirectory, { recursive: true });
 
-let sessionLog = join(
-  sessionsDirectory,
-  `session-${crypto.randomUUID()}.jsonl`
-);
-let sessionNamed = false;
+let sessionLog =
+  resumePath ??
+  join(sessionsDirectory, `session-${crypto.randomUUID()}.jsonl`);
+
+let sessionNamed = Boolean(resumePath);
 
 async function recordMessage(message: Message): Promise<void> {
   await appendFile(sessionLog, JSON.stringify(message) + "\n", "utf8");
   conversation.push(message);
 }
 
-await recordMessage({ role: "system", content: systemPrompt });
+if (resumePath) {
+  const text = await readFile(resumePath, "utf8");
+  const pendingCalls = new Set<string>();
+
+  for (const [index, line] of text.split("\n").entries()) {
+    if (!line.trim()) continue;
+
+    let message: Message;
+
+    try {
+      const parsed = JSON.parse(line);
+
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !["system", "user", "assistant", "tool"].includes(parsed.role)
+      ) {
+        throw new Error("Ogiltigt meddelande");
+      }
+
+      message = parsed as Message;
+    } catch {
+      throw new Error(`Ogiltig sessionslogg på rad ${index + 1}.`);
+    }
+
+    if (message.role === "tool") {
+      if (!pendingCalls.delete(message.tool_call_id)) {
+        throw new Error(
+          `Verktygsresultat utan matchande anrop på rad ${index + 1}.`
+        );
+      }
+    } else {
+      if (pendingCalls.size > 0) {
+        throw new Error(
+          `Verktygsresultat saknas före rad ${index + 1}.`
+        );
+      }
+
+      if (message.role === "assistant") {
+        for (const call of message.tool_calls ?? []) {
+          pendingCalls.add(call.id);
+        }
+      }
+    }
+
+    conversation.push(message);
+  }
+
+  if (conversation.length === 0) {
+    throw new Error("Sessionsloggen är tom.");
+  }
+
+  if (pendingCalls.size > 0) {
+    throw new Error(
+      "Sessionen avbröts innan alla verktygsresultat sparades. " +
+      "Den här versionen kan bara återuppta loggar utan väntande verktygsanrop."
+    );
+  }
+
+  // Separera nästa JSON-objekt om filens sista rad saknar radbrytning.
+  if (!text.endsWith("\n")) {
+    await appendFile(sessionLog, "\n", "utf8");
+  }
+
+  const loadedMessages = conversation.length;
+
+  await recordMessage({
+    role: "system",
+    content: `${systemPrompt}
+
+<session_resumed>
+This session has been resumed from a saved conversation.
+The current instructions and environment above supersede older system context.
+Previous messages and tool results are historical records.
+Files on disk may have changed since those results were recorded.
+Read relevant files again before relying on their contents or editing them.
+Do not repeat previous actions unless the current request requires it.
+</session_resumed>`,
+  });
+
+  console.log(`Återupptog ${loadedMessages} meddelanden.`);
+} else {
+  await recordMessage({ role: "system", content: systemPrompt });
+}
+
 console.log(`Session log: ${sessionLog}`);
 
 async function nameSession(prompt: string): Promise<void> {
