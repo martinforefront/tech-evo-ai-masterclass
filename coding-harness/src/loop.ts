@@ -11,19 +11,102 @@ const client = new OpenAI({
 });
 
 async function sendMessages(
-  conversation: Message[]
+  conversation: Message[],
+  onText: (text: string) => void
 ): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
-  const response = await client.chat.completions.create({
+  const stream = await client.chat.completions.create({
     model: "deepseek/deepseek-v4-flash",
     max_tokens: 4000,
     messages: conversation,
     tools: toolDefinitions,
+    stream: true,
   });
 
-  const message = response.choices[0]?.message;
+  const message: OpenAI.Chat.Completions.ChatCompletionMessage & {
+    reasoning?: string;
+    reasoning_details?: unknown[];
+  } = {
+    role: "assistant",
+    content: null,
+    refusal: null,
+  };
 
-  if (!message) {
-    throw new Error("OpenRouter returnerade inget meddelande.");
+  const calls = new Map<
+    number,
+    OpenAI.Chat.Completions.ChatCompletionMessageFunctionToolCall
+  >();
+
+  let finishReason: string | null = null;
+
+  for await (const chunk of stream) {
+    const choice = chunk.choices[0];
+    if (!choice) continue;
+
+    if (choice.finish_reason) {
+      finishReason = choice.finish_reason;
+    }
+
+    const delta = choice.delta as typeof choice.delta & {
+      reasoning?: string | null;
+      reasoning_details?: unknown[];
+    };
+
+    if (delta.content) {
+      message.content = (message.content ?? "") + delta.content;
+      onText(delta.content);
+    }
+
+    if (delta.refusal) {
+      message.refusal = (message.refusal ?? "") + delta.refusal;
+    }
+
+    // Bevara OpenRouters eventuella reasoning-fält i konversationen.
+    if (delta.reasoning) {
+      message.reasoning = (message.reasoning ?? "") + delta.reasoning;
+    }
+
+    if (delta.reasoning_details) {
+      (message.reasoning_details ??= []).push(...delta.reasoning_details);
+    }
+
+    for (const part of delta.tool_calls ?? []) {
+      let call = calls.get(part.index);
+
+      if (!call) {
+        call = {
+          id: "",
+          type: "function",
+          function: { name: "", arguments: "" },
+        };
+        calls.set(part.index, call);
+      }
+
+      if (part.id) call.id = part.id;
+      if (part.function?.name) {
+        call.function.name += part.function.name;
+      }
+      if (part.function?.arguments) {
+        call.function.arguments += part.function.arguments;
+      }
+    }
+  }
+
+  if (finishReason !== "stop" && finishReason !== "tool_calls") {
+    throw new Error(
+      `Svaret avslutades inte normalt: ${finishReason ?? "avbruten ström"}`
+    );
+  }
+
+  if (calls.size > 0) {
+    message.tool_calls = [...calls.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, call]) => call);
+
+    for (const call of message.tool_calls) {
+      if (!call.id || !call.function.name) {
+        throw new Error("Ofullständigt verktygsanrop i strömmen.");
+      }
+    }
   }
 
   return message;
@@ -273,20 +356,25 @@ async function runLoop(prompt: string): Promise<void> {
   await recordMessage({ role: "user", content: prompt });
 
   while (true) {
-    const stopCow = startThinkingCow();
-    let reply: OpenAI.Chat.Completions.ChatCompletionMessage;
+      const stopCow = startThinkingCow();
+      let reply: OpenAI.Chat.Completions.ChatCompletionMessage;
+      let printedText = false;
 
     try {
-      reply = await sendMessages(conversation);
+      reply = await sendMessages(conversation, (text) => {
+        stopCow();
+        process.stdout.write(text);
+        printedText = true;
+      });
     } finally {
       stopCow();
+
+      if (printedText) {
+        process.stdout.write("\n");
+      }
     }
 
     await recordMessage(reply);
-
-    if (reply.content) {
-      console.log(reply.content);
-    }
 
     const calls = reply.tool_calls ?? [];
     if (calls.length === 0) break;
