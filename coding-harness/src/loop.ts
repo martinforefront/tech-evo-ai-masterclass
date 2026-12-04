@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { exec, execSync } from "node:child_process";
 import OpenAI from "openai";
 import * as cheerio from "cheerio";
+import { createInterface } from "node:readline";
 
 type Message = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 
@@ -459,7 +460,7 @@ try {
   }
 }
 
-const systemPrompt = `You are a coding assistant operating inside a coding agent harness. Help users inspect files, run commands, and modify code.
+const systemPrompt = `You are a coding assistant operating inside a coding agent harness. Help users inspect files, run commands, and modify code. Do not use emojis in your responses.
 
 <project_instructions>
 ${projectInstructions}
@@ -650,7 +651,7 @@ function startThinkingCow(): () => void {
         "",
         ...cow,
         "",
-        "Muu! Jag funderar…",
+        "Moo! Thinking…",
       ].join("\n")
     );
 
@@ -682,6 +683,63 @@ function startThinkingCow(): () => void {
   return stop;
 }
 
+const useColors =
+  process.stdout.isTTY && process.env.NO_COLOR === undefined;
+
+function color(text: string, code: number): string {
+  return useColors
+    ? `\x1b[${code}m${text}\x1b[0m`
+    : text;
+}
+
+const colors = {
+  green: (text: string) => color(text, 32),
+  yellow: (text: string) => color(text, 33),
+  cyan: (text: string) => color(text, 36),
+  gray: (text: string) => color(text, 90),
+};
+
+const answerColors: Record<string, number> = {
+  red: 31,
+  green: 32,
+  yellow: 33,
+  blue: 34,
+  purple: 35,
+  cyan: 36,
+  white: 37,
+};
+
+let selectedColor = "white";
+
+const partyColors = [31, 33, 32, 36, 34, 35];
+let partyIndex = -1;
+let insideWord = false;
+
+function styleAnswer(text: string): string {
+  if (selectedColor !== "party") {
+    return color(text, answerColors[selectedColor] ?? 37);
+  }
+
+  return text
+    .split(/(\s+)/)
+    .map((part) => {
+      if (!part) return "";
+
+      if (/^\s+$/.test(part)) {
+        insideWord = false;
+        return part;
+      }
+
+      if (!insideWord) {
+        partyIndex = (partyIndex + 1) % partyColors.length;
+        insideWord = true;
+      }
+
+      return color(part, partyColors[partyIndex]!);
+    })
+    .join("");
+}
+
 async function runLoop(prompt: string): Promise<void> {
   if (!sessionNamed) {
     await nameSession(prompt);
@@ -690,6 +748,8 @@ async function runLoop(prompt: string): Promise<void> {
   await recordMessage({ role: "user", content: prompt });
 
   while (true) {
+      partyIndex = -1;
+      insideWord = false;
       const stopCow = startThinkingCow();
       let reply: OpenAI.Chat.Completions.ChatCompletionMessage;
       let printedText = false;
@@ -697,7 +757,7 @@ async function runLoop(prompt: string): Promise<void> {
     try {
       reply = await sendMessages(conversation, (text) => {
         stopCow();
-        process.stdout.write(text);
+        process.stdout.write(styleAnswer(text));
         printedText = true;
       });
     } finally {
@@ -716,7 +776,7 @@ async function runLoop(prompt: string): Promise<void> {
     for (const call of calls) {
       let output: string;
 
-      console.log(`tool_call: ${JSON.stringify(call)}`);
+      console.log(colors.yellow(`tool_call: ${JSON.stringify(call)}`));
 
       try {
         if (call.type !== "function") {
@@ -752,16 +812,115 @@ async function runLoop(prompt: string): Promise<void> {
     }
   }
 }
-process.stdin.setEncoding("utf8");
-process.stdout.write("> ");
+const terminal = createInterface({
+  input: process.stdin,
+  output: process.stdout,
+});
 
-for await (const chunk of process.stdin as AsyncIterable<string>) {
-  const prompt = chunk.trim();
+const waitingFrames = [
+  [" ^__^", " (oo)", " (u )___", "  |    |~", "  ||--||"],
+  [" ^__^", " (oo)", " (  )___", "  |    |⌁", "  ||--||"],
+  [" ^__^", " (--)", " (u )___", "  |    |~", "  ||--||"],
+  [" ^__^", " (oo)", " (  )___", "  |    |⌁", "  ||--||"],
+];
 
-  if (prompt) {
-    await runLoop(prompt);
+let waitingTimer: ReturnType<typeof setInterval> | undefined;
+let colorChosen = false;
+
+function stopWaitingCow(): void {
+  if (waitingTimer === undefined) return;
+
+  clearInterval(waitingTimer);
+  waitingTimer = undefined;
+
+  // Restore the conversation view.
+  process.stdout.write("\x1b[?1049l");
+}
+
+function showWaitingCow(question: string): void {
+  stopWaitingCow();
+  terminal.setPrompt(`${question}\n> `);
+
+  if (!process.stdout.isTTY) {
+    terminal.prompt();
+    return;
   }
 
-  process.stdout.write("> ");
+  let frame = 0;
+
+  // Open a separate view while waiting for input.
+  process.stdout.write("\x1b[?1049h");
+
+  function draw(): void {
+    const cow = waitingFrames[frame % waitingFrames.length]!;
+
+    process.stdout.write(
+      "\x1b[H\x1b[2J" +
+      ["Cowding Agent", "", ...cow, "", ""].join("\r\n")
+    );
+
+    terminal.prompt(true);
+    frame++;
+  }
+
+  draw();
+  waitingTimer = setInterval(draw, 300);
 }
-console.error(JSON.stringify(conversation));
+
+function askForColor(message = ""): void {
+  showWaitingCow(
+    (message ? `${message}\n` : "") +
+    "What color would you like for my answers?\n" +
+    "Choose red, green, yellow, blue, purple, cyan, white, or party."
+  );
+}
+
+function askForPrompt(): void {
+  showWaitingCow("How can I help you?");
+}
+
+terminal.on("close", stopWaitingCow);
+process.once("exit", stopWaitingCow);
+
+askForColor();
+
+for await (const line of terminal) {
+  stopWaitingCow();
+
+  const text = line.trim();
+
+  if (!colorChosen) {
+    const choice = text.toLowerCase();
+
+    if (
+      choice !== "party" &&
+      !Object.hasOwn(answerColors, choice)
+    ) {
+      askForColor("Please choose one of the listed colors.");
+      continue;
+    }
+
+    selectedColor = choice;
+    colorChosen = true;
+    askForPrompt();
+    continue;
+  }
+
+  if (!text) {
+    askForPrompt();
+    continue;
+  }
+
+  console.log(`\nYou: ${text}`);
+
+  try {
+    await runLoop(text);
+  } catch (error) {
+    console.error(
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+
+  if (terminal.closed) break;
+  askForPrompt();
+}
